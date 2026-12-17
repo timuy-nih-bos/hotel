@@ -2,7 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { logoutAction, updateRoomStatusAction } from "../actions";
+import { updateRoomStatusAction } from "../actions";
+import { AppShell } from "../components/AppShell";
 
 const statusLabel: Record<string, string> = {
   available: "Tersedia",
@@ -38,19 +39,7 @@ export default async function RoomsPage() {
   const floors = [...new Set(roomRows.map((room) => Number(room.floor)))].sort();
 
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <Link className="brand" href="/dashboard"><span className="brand-mark">S</span><span>SIMHOTEL<small>OPERASIONAL HOTEL</small></span></Link>
-        <div className="nav-caption">MENU UTAMA</div>
-        <nav><Link href="/dashboard">Dashboard</Link><Link className="active" href="/rooms">Status kamar</Link></nav>
-        <div className="sidebar-bottom"><span className="user-avatar">{user.fullName[0]}</span><span className="user-summary">{user.fullName}<small>{user.role}</small></span></div>
-      </aside>
-      <main className="main">
-        <header className="topbar">
-          <div><span className="eyebrow">HOTEL NUSANTARA / SISTEM OPERASIONAL</span><h1>Status kamar</h1></div>
-          <form action={logoutAction}><button className="button button-light" type="submit">Keluar</button></form>
-        </header>
-        <div className="content">
+    <AppShell user={user} title="Status kamar" active="rooms">
           {floors.map((floor) => {
             const floorRooms = roomRows.filter((room) => Number(room.floor) === floor);
             return (
@@ -81,8 +70,6 @@ export default async function RoomsPage() {
               </section>
             );
           })}
-        </div>
-      </main>
-    </div>
+    </AppShell>
   );
 }

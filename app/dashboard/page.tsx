@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { logoutAction } from "../actions";
+import { AppShell } from "../components/AppShell";
 
 export default async function DashboardPage() {
   const user = await getSession();
@@ -22,28 +22,7 @@ export default async function DashboardPage() {
   }
 
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <Link className="brand" href="/dashboard">
-          <span className="brand-mark">S</span>
-          <span>SIMHOTEL<small>OPERASIONAL HOTEL</small></span>
-        </Link>
-        <div className="nav-caption">MENU UTAMA</div>
-        <nav>
-          <Link className="active" href="/dashboard">Dashboard</Link>
-          <Link href="/rooms">Status kamar</Link>
-        </nav>
-        <div className="sidebar-bottom">
-          <span className="user-avatar">{user.fullName[0]}</span>
-          <span className="user-summary">{user.fullName}<small>{user.role}</small></span>
-        </div>
-      </aside>
-      <main className="main">
-        <header className="topbar">
-          <div><span className="eyebrow">HOTEL NUSANTARA / SISTEM OPERASIONAL</span><h1>Dashboard</h1></div>
-          <form action={logoutAction}><button className="button button-light" type="submit">Keluar</button></form>
-        </header>
-        <div className="content">
+    <AppShell user={user} title="Dashboard" active="dashboard">
           <div className="welcome-row">
             <div><span className="eyebrow">Ringkasan operasional</span><h2>Halo, {user.fullName}</h2></div>
           </div>
@@ -59,8 +38,6 @@ export default async function DashboardPage() {
               <Link className="text-link" href="/rooms">Buka papan kamar →</Link>
             </div>
           </section>
-        </div>
-      </main>
-    </div>
+    </AppShell>
   );
 }
