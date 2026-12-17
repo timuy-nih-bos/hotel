@@ -1,6 +1,6 @@
 # Catatan Asumsi Implementasi
 
-- Proyek memakai `hotel_app` sebagai nama database, sesuai skema PRD; koneksi aplikasi memakai akun khusus `hotel_app`, bukan `root`.
+- Proyek memakai `webhotel` sebagai nama database; koneksi aplikasi memakai akun khusus `hotel_app`, bukan `root`.
 - Nilai stok awal contoh untuk item persediaan adalah 100 unit minibar, 200 unit sabun/sampo, dan 100 handuk kecil. Nilai ini hanya untuk seed demo dan dapat disesuaikan Manajer.
 - Tarif libur akhir tahun pada seed adalah 20 Desember 2026 sampai 3 Januari 2027, sesuai contoh PRD.
 - Aset UI menggunakan CSS/JavaScript lokal sederhana untuk tetap dapat digunakan offline.

@@ -1,6 +1,6 @@
-CREATE DATABASE IF NOT EXISTS hotel_app
+CREATE DATABASE IF NOT EXISTS webhotel
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE hotel_app;
+USE webhotel;
 
 -- ========== PENGGUNA & PROFIL ==========
 CREATE TABLE users (

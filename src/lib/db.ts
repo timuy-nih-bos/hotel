@@ -9,11 +9,15 @@ export const db =
   mysql.createPool({
     host: process.env.DB_HOST ?? "127.0.0.1",
     port: Number(process.env.DB_PORT ?? 3306),
-    database: process.env.DB_NAME ?? "hotel_app",
-    user: process.env.DB_USER ?? "hotel_app",
-    password: process.env.DB_PASSWORD ?? "HotelApp#2026_Kuat",
+    database: process.env.DB_NAME ?? "railway",
+    user: process.env.DB_USER ?? "root",
+    password: process.env.DB_PASSWORD,
     charset: "utf8mb4",
     timezone: "+07:00",
+    ssl:
+      process.env.DB_SSL === "true"
+        ? { rejectUnauthorized: false }
+        : undefined,
   });
 
 globalThis.__hotelDb = db;
