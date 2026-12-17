@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { updateRoomStatusAction } from "../actions";
+import { createRoomTypeAction, createRoomAction, outOfOrderRoomAction, restoreRoomAction, deactivateRoomAction } from "../actions";
 import { AppShell } from "../components/AppShell";
 
 const statusLabel: Record<string, string> = {
@@ -37,9 +38,38 @@ export default async function RoomsPage() {
   };
   const roomRows = rooms as RoomRow[];
   const floors = [...new Set(roomRows.map((room) => Number(room.floor)))].sort();
+  const [types] = await db.query("SELECT id,name,capacity,base_rate,is_active FROM room_types ORDER BY name");
 
   return (
     <AppShell user={user} title="Status kamar" active="rooms">
+      {user.role === "admin" && (
+        <div className="two-column">
+          <section className="panel">
+            <div className="panel-heading"><div><h2>Tambah tipe kamar</h2></div></div>
+            <form action={createRoomTypeAction} className="form-stack">
+              <label>Nama tipe<input name="name" required /></label>
+              <label>Kapasitas<input type="number" name="capacity" min="1" max="10" defaultValue="2" required /></label>
+              <label>Deskripsi<textarea name="description" /></label>
+              <button className="button button-primary" type="submit">Tambah tipe</button>
+            </form>
+          </section>
+          <section className="panel">
+            <div className="panel-heading"><div><h2>Tambah kamar</h2></div></div>
+            <form action={createRoomAction} className="form-stack">
+              <label>Nomor kamar<input name="room_number" maxLength={10} required /></label>
+              <label>Tipe kamar
+                <select name="room_type_id" required>
+                  {(types as Array<Record<string, unknown>>).filter((type) => Number(type.is_active) === 1).map((type) => (
+                    <option key={String(type.id)} value={String(type.id)}>{String(type.name)}</option>
+                  ))}
+                </select>
+              </label>
+              <label>Lantai<input type="number" name="floor" min="1" required /></label>
+              <button className="button button-primary" type="submit">Tambah kamar</button>
+            </form>
+          </section>
+        </div>
+      )}
           {floors.map((floor) => {
             const floorRooms = roomRows.filter((room) => Number(room.floor) === floor);
             return (
@@ -62,6 +92,26 @@ export default async function RoomsPage() {
                               {status === "dirty" ? "Tandai siap" : "Tandai kotor"}
                             </button>
                           </form>
+                        )}
+                        {user.role === "admin" && status !== "occupied" && (
+                          <>
+                            {status === "out_of_order" ? (
+                              <form action={restoreRoomAction}>
+                                <input type="hidden" name="room_id" value={String(room.id)} />
+                                <button className="button button-small button-light" type="submit">Pulihkan ke kotor</button>
+                              </form>
+                            ) : (
+                              <form action={outOfOrderRoomAction}>
+                                <input type="hidden" name="room_id" value={String(room.id)} />
+                                <input name="reason" placeholder="Alasan perbaikan" required />
+                                <button className="button button-small button-danger" type="submit">Tandai perbaikan</button>
+                              </form>
+                            )}
+                            <form action={deactivateRoomAction} data-confirm="Nonaktifkan kamar ini?">
+                              <input type="hidden" name="room_id" value={String(room.id)} />
+                              <button className="button button-small button-light" type="submit">Nonaktifkan</button>
+                            </form>
+                          </>
                         )}
                       </article>
                     );

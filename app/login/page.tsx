@@ -8,7 +8,7 @@ export default async function LoginPage({
   searchParams: Promise<{ error?: string }>;
 }) {
   const user = await getSession();
-  if (user) redirect("/dashboard");
+  if (user) redirect(user.mustChangePassword ? "/change-password" : "/dashboard");
   const { error } = await searchParams;
 
   return (

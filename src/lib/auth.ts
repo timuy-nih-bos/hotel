@@ -7,6 +7,7 @@ export type SessionUser = {
   username: string;
   fullName: string;
   role: "admin" | "receptionist" | "manager";
+  mustChangePassword: boolean;
 };
 
 const cookieName = "simhotel_session";
@@ -57,7 +58,7 @@ export async function getSession(): Promise<SessionUser | null> {
       Buffer.from(payload, "base64url").toString("utf8"),
     ) as SessionUser;
     const [rows] = await db.query(
-      "SELECT id, username, full_name, role, is_active FROM users WHERE id = ? LIMIT 1",
+      "SELECT id, username, full_name, role, is_active, must_change_password FROM users WHERE id = ? LIMIT 1",
       [user.id],
     );
     const fresh = (rows as Array<Record<string, unknown>>)[0];
@@ -67,6 +68,7 @@ export async function getSession(): Promise<SessionUser | null> {
       username: String(fresh.username),
       fullName: String(fresh.full_name),
       role: fresh.role as SessionUser["role"],
+      mustChangePassword: Number(fresh.must_change_password) === 1,
     };
   } catch {
     return null;

@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { AppShell } from "../components/AppShell";
+import Link from "next/link";
 
 export default async function ReservationsPage() {
   const user = await getSession();
@@ -17,7 +18,7 @@ export default async function ReservationsPage() {
   return (
     <AppShell user={user} title="Reservasi & tamu" active="reservations">
       <section className="panel">
-        <div className="panel-heading"><div><h2>Daftar reservasi</h2><p>Reservasi terbaru dan status menginap</p></div></div>
+        <div className="panel-heading"><div><h2>Daftar reservasi</h2><p>Reservasi terbaru dan status menginap</p></div><Link className="button button-primary" href="/reservations/new">Reservasi baru</Link></div>
         <div className="table-wrap">
           <table>
             <thead><tr><th>No. reservasi</th><th>Tamu</th><th>Kontak</th><th>Kedatangan</th><th>Keberangkatan</th><th>Status</th></tr></thead>

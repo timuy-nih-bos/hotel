@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { logoutAction } from "../actions";
 import type { SessionUser } from "@/lib/auth";
 
@@ -28,10 +29,14 @@ const menuByRole: Record<SessionUser["role"], Array<{ href: string; key: string;
     { href: "/rates", key: "rates", label: "Tarif kamar" },
     { href: "/inventory", key: "inventory", label: "Persediaan" },
     { href: "/audit", key: "audit", label: "Audit log" },
+    { href: "/reports/occupancy", key: "occupancy", label: "Laporan okupansi" },
+    { href: "/reports/revenue", key: "revenue", label: "Laporan pendapatan" },
+    { href: "/reports/cash", key: "cash", label: "Kas per kasir" },
   ],
 };
 
 export function AppShell({ user, title, active, children }: AppShellProps) {
+  if (user.mustChangePassword) redirect("/change-password");
   return (
     <div className="shell">
       <aside className="sidebar">
