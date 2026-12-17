@@ -5,9 +5,14 @@ export const metadata: Metadata = {
   description: "Sistem operasional Hotel Nusantara",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="id">
+      <head>
+        <link rel="stylesheet" href="/assets/css/app.css" />
+      </head>
       <body>{children}</body>
     </html>
   );
