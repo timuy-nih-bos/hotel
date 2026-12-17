@@ -1,0 +1,31 @@
+<?php
+declare(strict_types=1);
+
+return [
+    'login' => ['roles' => [], 'auth' => false],
+    'logout' => ['roles' => ['admin', 'receptionist', 'manager']],
+    'change-password' => ['roles' => ['admin', 'receptionist', 'manager']],
+    'dashboard' => ['roles' => ['admin', 'receptionist', 'manager']],
+    'front/rooms' => ['roles' => ['admin', 'receptionist', 'manager']],
+    'front/reservations' => ['roles' => ['receptionist']],
+    'front/reservations/new' => ['roles' => ['receptionist']],
+    'front/reservations/view' => ['roles' => ['receptionist', 'manager']],
+    'front/checkin' => ['roles' => ['receptionist']],
+    'front/shift' => ['roles' => ['receptionist']],
+    'admin/users' => ['roles' => ['admin']],
+    'admin/hotel-profile' => ['roles' => ['admin']],
+    'admin/logo' => ['roles' => ['admin']],
+    'admin/room-types' => ['roles' => ['admin']],
+    'admin/rooms' => ['roles' => ['admin']],
+    'admin/services' => ['roles' => ['admin']],
+    'admin/inventory-items' => ['roles' => ['admin']],
+    'manager/rates' => ['roles' => ['manager']],
+    'manager/rates/seasons' => ['roles' => ['manager']],
+    'manager/inventory' => ['roles' => ['manager']],
+    'manager/inventory/restock' => ['roles' => ['manager']],
+    'manager/inventory/standards' => ['roles' => ['manager']],
+    'manager/inventory/usage' => ['roles' => ['manager']],
+    'manager/audit-log' => ['roles' => ['manager']],
+    '403' => ['roles' => ['admin', 'receptionist', 'manager']],
+    '404' => ['roles' => ['admin', 'receptionist', 'manager']],
+];
