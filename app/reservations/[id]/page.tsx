@@ -5,6 +5,7 @@ import { AppShell } from "../../components/AppShell";
 import {
   cancelReservationAction,
   checkInReservationAction,
+  editReservationAction,
   checkoutReservationAction,
   addPaymentAction,
   addChargeAction,
@@ -20,18 +21,26 @@ function rupiah(value: number) {
 
 export default async function ReservationDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ error?: string; success?: string }>;
 }) {
   const user = await getSession();
   if (!user) redirect("/login");
   if (user.role !== "receptionist") redirect("/dashboard");
   const { id } = await params;
+  const { error, success } = await searchParams;
   const reservationId = Number(id);
   if (!Number.isInteger(reservationId)) notFound();
 
+  const [identityColumns] = await db.query(
+    "SHOW COLUMNS FROM guests LIKE 'identity_number'",
+  );
+  const hasIdentityNumber = (identityColumns as Array<unknown>).length > 0;
   const [reservationRows] = await db.query(
-    `SELECT r.*, g.full_name,g.phone,g.address,u.full_name AS created_name
+    `SELECT r.*, g.full_name,g.phone,g.address${hasIdentityNumber ? ",g.identity_number" : ""},
+            u.full_name AS created_name
      FROM reservations r JOIN guests g ON g.id=r.guest_id
      LEFT JOIN users u ON u.id=r.created_by WHERE r.id=?`,
     [reservationId],
@@ -40,10 +49,13 @@ export default async function ReservationDetailPage({
   if (!reservation) notFound();
 
   const [roomRows] = await db.query(
-    `SELECT rr.id,rr.room_id,rt.name AS type_name,r.room_number
+    `SELECT rr.id,rr.room_id,rr.room_type_id,rt.name AS type_name,r.room_number
      FROM reservation_rooms rr JOIN room_types rt ON rt.id=rr.room_type_id
      LEFT JOIN rooms r ON r.id=rr.room_id WHERE rr.reservation_id=? ORDER BY rr.id`,
     [reservationId],
+  );
+  const [roomTypeRows] = await db.query(
+    "SELECT id,name FROM room_types WHERE is_active=1 ORDER BY name",
   );
   const [nightRows] = await db.query(
     `SELECT sn.night_date,sn.rate,sn.rate_basis,r.room_number
@@ -87,11 +99,16 @@ export default async function ReservationDetailPage({
 
   return (
     <AppShell user={user} title={`Folio ${String(reservation.reservation_no)}`} active="reservations">
+      {error && <div className="notice notice-error">{decodeURIComponent(error)}</div>}
+      {success === "edit" && <div className="notice notice-success">Reservasi berhasil diperbarui.</div>}
       <section className="panel">
         <div className="panel-heading">
           <div><h2>{String(reservation.full_name)}</h2><p>{String(reservation.phone)} · {String(reservation.address)}</p></div>
           <div className="page-actions">
             <span className={`status-label status-${String(reservation.status)}`}>{String(reservation.status)}</span>
+            {reservation.status === "checked_out" && (
+              <span className="status-label status-checked_out">Checkout Selesai</span>
+            )}
             {reservation.status === "checked_out" && (
               <a className="button button-light" href={`/api/print/invoice/${reservationId}`} target="_blank" rel="noreferrer">Lihat invoice PNG</a>
             )}
@@ -158,6 +175,39 @@ export default async function ReservationDetailPage({
 
       {reservation.status === "checked_in" && (
         <>
+          <section className="panel">
+            <div className="panel-heading">
+              <div><h2>Edit Reservasi</h2><p>Data dapat diperbarui selama tamu masih menginap</p></div>
+            </div>
+            <form action={editReservationAction} className="form-stack" data-confirm="Simpan perubahan reservasi ini?">
+              <input type="hidden" name="reservation_id" value={reservationId} />
+              <div className="form-grid">
+                <label>Nama pelanggan<input name="full_name" defaultValue={String(reservation.full_name)} required /></label>
+                <label>Nomor identitas<input name="identity_number" defaultValue={String(reservation.identity_number ?? "")} /></label>
+                <label>Nomor telepon<input name="phone" defaultValue={String(reservation.phone)} required /></label>
+                <label>Alamat<textarea name="address" defaultValue={String(reservation.address)} required /></label>
+                <label>Jumlah tamu<input type="number" name="guest_count" min="1" defaultValue={String(reservation.guest_count)} required /></label>
+                <label>Tanggal check-in<input type="date" name="arrival_date" defaultValue={String(reservation.arrival_date)} required /></label>
+                <label>Tanggal check-out<input type="date" name="departure_date" defaultValue={String(reservation.departure_date)} required /></label>
+                <label>Tipe kamar
+                      <select
+                        name="room_type_id"
+                        defaultValue={String((roomRows as Array<{ room_type_id: number }>)[0]?.room_type_id ?? "")}
+                        required
+                      >
+                    {(roomTypeRows as Array<{ id: number; name: string }>).map((type) => (
+                          <option key={type.id} value={type.id}>{type.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>Jumlah kamar
+                  <input type="number" name="room_quantity" min="1" max="10" defaultValue={String((roomRows as Array<unknown>).length)} required />
+                </label>
+                <label className="span-2">Catatan<textarea name="notes" defaultValue={String(reservation.notes ?? "")} /></label>
+              </div>
+              <button className="button button-primary" type="submit">Simpan perubahan</button>
+            </form>
+          </section>
           <section className="panel">
             <div className="panel-heading"><div><h2>Pindah kamar</h2><p>Malam lampau tidak berubah</p></div></div>
             {(roomRows as Array<Record<string, unknown>>).map((room) => (
@@ -256,9 +306,9 @@ export default async function ReservationDetailPage({
               {(paymentRows as Array<Record<string, unknown>>).map((row) => (
                 <tr key={`p${String(row.id)}`} className={row.is_voided ? "row-voided" : ""}>
                   <td>{String(row.payment_type)}</td><td>{String(row.payment_no)} · {String(row.method)}</td><td>{rupiah(Number(row.amount))}</td>
-                  <td><a className="text-link" href={`/api/print/receipt/${String(row.id)}`} target="_blank" rel="noreferrer">Struk PNG</a>{row.is_voided ? " · Di-void" : (
+                  <td><a className="text-link" href={`/api/print/receipt/${String(row.id)}`} target="_blank" rel="noreferrer">Struk PNG</a>{row.is_voided ? " · Di-void" : reservation.status === "checked_in" ? (
                     <form action={voidPaymentAction}><input type="hidden" name="payment_id" value={String(row.id)} /><input name="reason" placeholder="Alasan min. 5 karakter" required /><button className="button button-small button-danger">Void</button></form>
-                  )}</td>
+                  ) : null}</td>
                 </tr>
               ))}
             </tbody>

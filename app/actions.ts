@@ -32,9 +32,12 @@ export async function loginAction(formData: FormData) {
   if (!bcrypt.compareSync(password, String(user.password_hash))) {
     const failedCount = Number(user.failed_login_count) + 1;
     const shouldLock = failedCount >= 5;
+    const lockedUntil = shouldLock
+      ? new Date(Date.now() + 5 * 60 * 1000).toISOString().slice(0, 19).replace("T", " ")
+      : null;
     await db.query(
       "UPDATE users SET failed_login_count = ?, locked_until = ? WHERE id = ?",
-      [shouldLock ? 5 : failedCount, shouldLock ? new Date(Date.now() + 5 * 60 * 1000) : null, user.id],
+      [shouldLock ? 5 : failedCount, lockedUntil, user.id],
     );
     await auditLog({ action: "LOGIN_FAILED", userId: Number(user.id), username: String(user.username), role: String(user.role), entityType: "user", entityId: Number(user.id), description: shouldLock ? "Akun dikunci selama 5 menit." : "Kata sandi salah." });
     redirect("/login?error=invalid");
@@ -330,15 +333,30 @@ export async function createReservationAction(formData: FormData) {
   const source = String(formData.get("source") ?? "");
   const guestCount = Number(formData.get("guest_count"));
   const notes = String(formData.get("notes") ?? "").trim();
+  const now = new Date();
+  const today = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
   const arrival = source === "walk_in"
-    ? new Date().toLocaleDateString("en-CA")
-    : String(formData.get("arrival_date") ?? "");
+    ? today
+    : String(formData.get("arrival_date") ?? "").trim();
   const departure = String(formData.get("departure_date") ?? "");
-  if (!fullName || !phone || !address || !["walk_in", "phone"].includes(source) ||
-      !Number.isInteger(guestCount) || guestCount < 1 ||
-      !arrival || !departure || departure <= arrival) {
-    redirect("/reservations/new?error=invalid");
-  }
+  if (!fullName) redirect("/reservations/new?error=Nama+tamu+wajib+diisi");
+  if (!phone) redirect("/reservations/new?error=Nomor+telepon+wajib+diisi");
+  if (!address) redirect("/reservations/new?error=Alamat+wajib+diisi");
+  if (!["walk_in", "phone"].includes(source)) redirect("/reservations/new?error=Sumber+reservasi+tidak+valid");
+  if (!Number.isInteger(guestCount) || guestCount < 1) redirect("/reservations/new?error=Jumlah+tamu+tidak+valid");
+  if (!arrival) redirect("/reservations/new?error=Tanggal+kedatangan+wajib+diisi");
+  if (!departure) redirect("/reservations/new?error=Tanggal+keberangkatan+wajib+diisi");
+  if (departure <= arrival) redirect("/reservations/new?error=Tanggal+keberangkatan+harus+setelah+kedatangan");
+  if (source === "phone" && arrival < today) redirect("/reservations/new?error=Reservasi+telepon+tidak+boleh+tanggal+kedatangan+lampau");
+  const arrivalTime = new Date(`${arrival}T12:00:00`).getTime();
+  const departureTime = new Date(`${departure}T12:00:00`).getTime();
+  const nightCount = Math.round((departureTime - arrivalTime) / 86400000);
+  if (nightCount < 1) redirect("/reservations/new?error=Durasi+minimal+1+malam");
+  if (nightCount > 30) redirect("/reservations/new?error=Durasi+maksimal+30+malam");
 
   const connection = await db.getConnection();
   try {
@@ -394,17 +412,51 @@ export async function createReservationAction(formData: FormData) {
     const reservationId = (reservationResult as { insertId: number }).insertId;
 
     if (source === "walk_in") {
-      const roomId = Number(formData.get("room_id"));
-      const [roomRows] = await connection.query(
-        "SELECT r.id,r.room_type_id,rt.base_rate FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id WHERE r.id=? AND r.is_active=1 AND r.status='available' FOR UPDATE",
-        [roomId],
+      const roomTypeId = Number(formData.get("room_type_id"));
+      if (!Number.isInteger(roomTypeId) || roomTypeId < 1) {
+        throw new Error("Pilih tipe kamar.");
+      }
+      const [roomTypeRows] = await connection.query(
+        "SELECT id,base_rate FROM room_types WHERE id=? AND is_active=1 FOR UPDATE",
+        [roomTypeId],
       );
-      const room = (roomRows as Array<{ id: number; room_type_id: number }>)[0];
-      if (!room) throw new Error("Kamar tidak tersedia atau baru saja terisi.");
-      const [roomTypeRows] = await connection.query("SELECT base_rate FROM room_types WHERE id=? AND is_active=1", [room.room_type_id]);
-      if (Number((roomTypeRows as Array<{ base_rate: number }>)[0]?.base_rate) < 1000) {
+      const roomType = (roomTypeRows as Array<{ id: number; base_rate: number }>)[0];
+      if (!roomType) throw new Error("Tipe kamar tidak ditemukan.");
+      if (Number(roomType.base_rate) < 1000) {
         throw new Error("Tarif tipe kamar belum ditetapkan.");
       }
+
+      const [roomRows] = await connection.query(
+        `SELECT r.id,r.room_type_id,r.room_number
+           FROM rooms r
+          WHERE r.room_type_id=? AND r.is_active=1 AND r.status='available'
+            AND NOT EXISTS (
+              SELECT 1 FROM reservation_rooms rr
+              JOIN reservations res ON res.id=rr.reservation_id
+              WHERE rr.room_id=r.id
+                AND res.status NOT IN ('cancelled','no_show','checked_out')
+                AND res.arrival_date < ? AND res.departure_date > ?
+            )
+          ORDER BY r.room_number
+          FOR UPDATE`,
+        [roomTypeId, departure, arrival],
+      );
+      const [nullLines] = await connection.query(
+        `SELECT COUNT(*) AS quantity
+           FROM reservation_rooms rr
+           JOIN reservations res ON res.id=rr.reservation_id
+          WHERE rr.room_type_id=? AND rr.room_id IS NULL
+            AND res.status NOT IN ('cancelled','no_show','checked_out')
+            AND res.arrival_date < ? AND res.departure_date > ?`,
+        [roomTypeId, departure, arrival],
+      );
+      const availableRooms = roomRows as Array<{ id: number; room_type_id: number }>;
+      const reservedCount = Number((nullLines as Array<{ quantity: number }>)[0]?.quantity ?? 0);
+      if (availableRooms.length <= reservedCount) {
+        throw new Error("Stok kamar sudah tidak tersedia.");
+      }
+      const room = availableRooms[reservedCount];
+      const roomId = room.id;
       const [reservationRoomResult] = await connection.query(
         "INSERT INTO reservation_rooms (reservation_id,room_type_id,room_id) VALUES (?,?,?)",
         [reservationId, room.room_type_id, roomId],
@@ -428,15 +480,43 @@ export async function createReservationAction(formData: FormData) {
     } else {
       const typeIds = formData.getAll("room_type_id").map(Number);
       const quantities = formData.getAll("quantity").map(Number);
+      let totalRooms = 0;
       for (let index = 0; index < typeIds.length; index += 1) {
         const roomTypeId = typeIds[index];
         const quantity = quantities[index] ?? 0;
+        if (quantity > 10) throw new Error("Jumlah kamar tiap tipe maksimal 10.");
+        if (quantity < 0) throw new Error("Jumlah kamar tidak boleh negatif.");
+        totalRooms += quantity;
+        if (quantity === 0) continue;
         if (!Number.isInteger(roomTypeId) || roomTypeId < 1 || !Number.isInteger(quantity) || quantity < 1) {
           throw new Error("Tipe dan jumlah kamar tidak valid.");
         }
-        const [typeRows] = await connection.query("SELECT base_rate FROM room_types WHERE id=? AND is_active=1", [roomTypeId]);
-        if (Number((typeRows as Array<{ base_rate: number }>)[0]?.base_rate) < 1000) {
+        const [typeRows] = await connection.query(
+          "SELECT id,base_rate FROM room_types WHERE id=? AND is_active=1 FOR UPDATE",
+          [roomTypeId],
+        );
+        const roomType = (typeRows as Array<{ id: number; base_rate: number }>)[0];
+        if (!roomType) throw new Error("Tipe kamar tidak ditemukan.");
+        if (Number(roomType.base_rate) < 1000) {
           throw new Error("Ada tipe kamar yang belum memiliki tarif.");
+        }
+        const [roomRows] = await connection.query(
+          "SELECT id FROM rooms WHERE room_type_id=? AND is_active=1 FOR UPDATE",
+          [roomTypeId],
+        );
+        const [lineRows] = await connection.query(
+          `SELECT COUNT(*) AS quantity
+             FROM reservation_rooms rr
+             JOIN reservations res ON res.id=rr.reservation_id
+            WHERE rr.room_type_id=?
+              AND res.status NOT IN ('cancelled','no_show','checked_out')
+              AND res.arrival_date < ? AND res.departure_date > ?`,
+          [roomTypeId, departure, arrival],
+        );
+        const available = (roomRows as Array<unknown>).length -
+          Number((lineRows as Array<{ quantity: number }>)[0]?.quantity ?? 0);
+        if (available < quantity) {
+          throw new Error(`Stok tipe kamar tidak mencukupi. Tersisa ${Math.max(0, available)} kamar.`);
         }
         for (let count = 0; count < quantity; count += 1) {
           await connection.query(
@@ -445,6 +525,7 @@ export async function createReservationAction(formData: FormData) {
           );
         }
       }
+      if (totalRooms < 1) throw new Error("Pilih minimal satu kamar pada salah satu tipe.");
     }
 
     if (deposit > 0) {
@@ -776,11 +857,15 @@ export async function voidPaymentAction(formData: FormData) {
   try {
     await connection.beginTransaction();
     const [paymentRows] = await connection.query(
-      "SELECT p.id,p.is_voided,p.shift_id,s.status,s.user_id FROM payments p JOIN shifts s ON s.id=p.shift_id WHERE p.id=? FOR UPDATE",
+      `SELECT p.id,p.is_voided,p.shift_id,s.status,s.user_id,r.status AS reservation_status
+       FROM payments p
+       JOIN shifts s ON s.id=p.shift_id
+       JOIN reservations r ON r.id=p.reservation_id
+       WHERE p.id=? FOR UPDATE`,
       [paymentId],
     );
-    const payment = (paymentRows as Array<{ id: number; is_voided: number; status: string; user_id: number }>)[0];
-    if (!payment || payment.is_voided || payment.status !== "open" || payment.user_id !== user.id) throw new Error("Pembayaran tidak dapat di-void pada shift ini.");
+    const payment = (paymentRows as Array<{ id: number; is_voided: number; status: string; user_id: number; reservation_status: string }>)[0];
+    if (!payment || payment.is_voided || payment.status !== "open" || payment.user_id !== user.id || payment.reservation_status !== "checked_in") throw new Error("Pembayaran tidak dapat di-void setelah reservasi selesai.");
     await connection.query("UPDATE payments SET is_voided=1,void_reason=?,voided_by=?,voided_at=NOW() WHERE id=?", [reason, user.id, paymentId]);
     await connection.commit();
     await auditLog({ action: "PAYMENT_VOID", userId: user.id, username: user.username, role: user.role, entityType: "payment", entityId: paymentId, description: "Pembayaran di-void.", newValues: { reason } });
@@ -791,6 +876,214 @@ export async function voidPaymentAction(formData: FormData) {
     connection.release();
   }
   redirect("/reservations");
+}
+
+export async function editReservationAction(formData: FormData) {
+  const user = await getSession();
+  if (!user || user.role !== "receptionist") redirect("/dashboard");
+
+  const reservationId = Number(formData.get("reservation_id"));
+  const fullName = String(formData.get("full_name") ?? "").trim();
+  const identityNumber = String(formData.get("identity_number") ?? "").trim();
+  const phone = String(formData.get("phone") ?? "").trim();
+  const address = String(formData.get("address") ?? "").trim();
+  const guestCount = Number(formData.get("guest_count"));
+  const arrival = String(formData.get("arrival_date") ?? "").trim();
+  const departure = String(formData.get("departure_date") ?? "").trim();
+  const roomTypeId = Number(formData.get("room_type_id"));
+  const roomQuantity = Number(formData.get("room_quantity"));
+  const notes = String(formData.get("notes") ?? "").trim();
+
+  if (!Number.isInteger(reservationId) || !fullName || !phone || !address ||
+      !Number.isInteger(guestCount) || guestCount < 1 ||
+      !arrival || !departure || departure <= arrival ||
+      !Number.isInteger(roomTypeId) || roomTypeId < 1 ||
+      !Number.isInteger(roomQuantity) || roomQuantity < 1 || roomQuantity > 10) {
+    redirect(`/reservations/${reservationId}?error=${encodeURIComponent("Data reservasi tidak valid.")}`);
+  }
+  const arrivalTime = new Date(`${arrival}T12:00:00`).getTime();
+  const departureTime = new Date(`${departure}T12:00:00`).getTime();
+  const nightCount = Math.round((departureTime - arrivalTime) / 86400000);
+  if (nightCount < 1 || nightCount > 30) {
+    redirect(`/reservations/${reservationId}?error=${encodeURIComponent("Durasi menginap harus 1 sampai 30 malam.")}`);
+  }
+
+  const [identityColumns] = await db.query("SHOW COLUMNS FROM guests LIKE 'identity_number'");
+  if ((identityColumns as Array<unknown>).length === 0) {
+    await db.query("ALTER TABLE guests ADD COLUMN identity_number VARCHAR(50) NULL AFTER address");
+  }
+
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [reservationRows] = await connection.query(
+      "SELECT id,guest_id,status FROM reservations WHERE id=? FOR UPDATE",
+      [reservationId],
+    );
+    const reservation = (reservationRows as Array<{ id:number; guest_id:number; status:string }>)[0];
+    if (!reservation) throw new Error("Reservasi tidak ditemukan.");
+    if (reservation.status !== "checked_in") {
+      throw new Error("Reservasi yang sudah selesai atau tidak aktif tidak dapat diedit.");
+    }
+
+    const [roomTypeRows] = await connection.query(
+      "SELECT id,base_rate FROM room_types WHERE id=? AND is_active=1 FOR UPDATE",
+      [roomTypeId],
+    );
+    const roomType = (roomTypeRows as Array<{ id:number; base_rate:number }>)[0];
+    if (!roomType) throw new Error("Tipe kamar tidak ditemukan.");
+    if (Number(roomType.base_rate) < 1000) throw new Error("Tarif tipe kamar belum ditetapkan.");
+
+    await connection.query(
+      "UPDATE guests SET full_name=?,identity_number=?,phone=?,address=? WHERE id=?",
+      [fullName, identityNumber || null, phone, address, reservation.guest_id],
+    );
+
+    const [lineRows] = await connection.query(
+      "SELECT id,room_id,room_type_id FROM reservation_rooms WHERE reservation_id=? ORDER BY id FOR UPDATE",
+      [reservationId],
+    );
+    const lines = lineRows as Array<{ id:number; room_id:number | null; room_type_id:number }>;
+
+    for (let index = 0; index < lines.length; index += 1) {
+      if (index < roomQuantity) continue;
+      const line = lines[index];
+      await connection.query(
+        "DELETE FROM stay_nights WHERE reservation_room_id=?",
+        [line.id],
+      );
+      await connection.query(
+        "DELETE FROM reservation_rooms WHERE id=?",
+        [line.id],
+      );
+      if (line.room_id) {
+        await connection.query(
+          "UPDATE rooms SET status='available' WHERE id=?",
+          [line.room_id],
+        );
+      }
+    }
+
+    const [keptRows] = await connection.query(
+      "SELECT id,room_id,room_type_id FROM reservation_rooms WHERE reservation_id=? ORDER BY id FOR UPDATE",
+      [reservationId],
+    );
+    const keptLines = keptRows as Array<{ id:number; room_id:number | null; room_type_id:number }>;
+
+    for (let index = 0; index < roomQuantity; index += 1) {
+      let line = keptLines[index];
+      if (!line) {
+        const [insertLine] = await connection.query(
+          "INSERT INTO reservation_rooms (reservation_id,room_type_id,room_id) VALUES (?, ?, NULL)",
+          [reservationId, roomTypeId],
+        );
+        line = {
+          id: (insertLine as { insertId:number }).insertId,
+          room_id: null,
+          room_type_id: roomTypeId,
+        };
+      }
+
+      let roomId = line.room_id;
+      if (roomId) {
+        const [roomRows] = await connection.query(
+          "SELECT id,room_type_id,status FROM rooms WHERE id=? AND is_active=1 FOR UPDATE",
+          [roomId],
+        );
+        const room = (roomRows as Array<{ id:number; room_type_id:number; status:string }>)[0];
+        if (!room) throw new Error("Kamar reservasi tidak ditemukan.");
+
+        const [conflictRows] = await connection.query(
+          `SELECT COUNT(*) AS quantity
+             FROM reservation_rooms rr
+             JOIN reservations res ON res.id=rr.reservation_id
+            WHERE rr.room_id=? AND rr.reservation_id<>?
+              AND res.status NOT IN ('cancelled','no_show','checked_out')
+              AND res.arrival_date < ? AND res.departure_date > ?`,
+          [roomId, reservationId, departure, arrival],
+        );
+        const conflictCount = Number((conflictRows as Array<{ quantity:number }>)[0]?.quantity ?? 0);
+        if (room.room_type_id !== roomTypeId || conflictCount > 0) {
+          await connection.query("UPDATE rooms SET status='available' WHERE id=?", [roomId]);
+          roomId = null;
+        }
+      }
+
+      if (!roomId) {
+        const [candidateRows] = await connection.query(
+          `SELECT r.id,r.room_type_id,r.status
+             FROM rooms r
+            WHERE r.room_type_id=? AND r.is_active=1 AND r.status='available'
+              AND NOT EXISTS (
+                SELECT 1 FROM reservation_rooms rr
+                JOIN reservations res ON res.id=rr.reservation_id
+                WHERE rr.room_id=r.id AND rr.reservation_id<>?
+                  AND res.status NOT IN ('cancelled','no_show','checked_out')
+                  AND res.arrival_date < ? AND res.departure_date > ?
+              )
+            ORDER BY r.room_number
+            FOR UPDATE`,
+          [roomTypeId, reservationId, departure, arrival],
+        );
+        const candidate = (candidateRows as Array<{ id:number }>)[0];
+        if (!candidate) throw new Error("Stok kamar tidak mencukupi untuk perubahan reservasi.");
+        roomId = candidate.id;
+      }
+
+      await connection.query(
+        "UPDATE reservation_rooms SET room_type_id=?,room_id=? WHERE id=?",
+        [roomTypeId, roomId, line.id],
+      );
+      await connection.query(
+        "UPDATE rooms SET status='occupied' WHERE id=?",
+        [roomId],
+      );
+    }
+
+    await connection.query(
+      "DELETE sn FROM stay_nights sn JOIN reservation_rooms rr ON rr.id=sn.reservation_room_id WHERE rr.reservation_id=?",
+      [reservationId],
+    );
+    const [finalLines] = await connection.query(
+      "SELECT id,room_id,room_type_id FROM reservation_rooms WHERE reservation_id=? ORDER BY id",
+      [reservationId],
+    );
+    for (const line of finalLines as Array<{ id:number; room_id:number; room_type_id:number }>) {
+      const nights = await calculateStay(line.room_type_id, arrival, departure);
+      for (const night of nights) {
+        await connection.query(
+          "INSERT INTO stay_nights (reservation_room_id,night_date,room_id,rate,rate_basis) VALUES (?,?,?,?,?)",
+          [line.id, night.date, line.room_id, night.rate, night.basis],
+        );
+      }
+    }
+
+    await connection.query(
+      "UPDATE reservations SET arrival_date=?,departure_date=?,guest_count=?,notes=? WHERE id=?",
+      [arrival, departure, guestCount, notes || null, reservationId],
+    );
+
+    await connection.commit();
+    await auditLog({
+      action: "RESERVATION_EDIT",
+      userId: user.id,
+      username: user.username,
+      role: user.role,
+      entityType: "reservation",
+      entityId: reservationId,
+      description: "Data reservasi aktif diperbarui.",
+      newValues: { fullName, identityNumber, phone, address, guestCount, arrival, departure, roomTypeId, roomQuantity, notes },
+    });
+  } catch (error) {
+    await connection.rollback();
+    const message = error instanceof Error ? error.message : "Gagal memperbarui reservasi.";
+    redirect(`/reservations/${reservationId}?error=${encodeURIComponent(message)}`);
+  } finally {
+    connection.release();
+  }
+
+  revalidatePath(`/reservations/${reservationId}`);
+  redirect(`/reservations/${reservationId}?success=edit`);
 }
 
 export async function cancelReservationAction(formData: FormData) {
